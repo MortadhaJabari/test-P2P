@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>P2P Demo — Débranchez le serveur</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 600px; margin: 40px auto; padding: 0 16px; }
+  #messages { border: 1px solid #ccc; height: 200px; overflow-y: auto; padding: 8px; margin-bottom: 8px; }
+  #messages p { margin: 4px 0; }
+  .me { color: #2563eb; }
+  .peer { color: #16a34a; }
+  input, button { font-size: 1rem; padding: 6px; }
+  #peerCount { font-weight: bold; }
+</style>
+</head>
+<body>
+  <h1>🔌 Mini chat P2P</h1>
+  <p>Peers connectés : <span id="peerCount">0</span></p>
+  <div id="messages"></div>
+  <input id="input" placeholder="Écris un message..." />
+  <button id="send">Envoyer</button>
+
+  <script type="module">
+    import { joinRoom } from 'https://esm.sh/trystero/torrent';
+
+    // Everyone who loads this page with the same appId+room finds each other
+    const room = joinRoom({ appId: 'nuit-de-linfo-p2p-demo' }, 'salle-test-1');
+
+    const [sendMessage, getMessage] = room.makeAction('msg');
+
+    const messagesEl = document.getElementById('messages');
+    const peerCountEl = document.getElementById('peerCount');
+    const inputEl = document.getElementById('input');
+    const sendBtn = document.getElementById('send');
+
+    function addMessage(text, cls) {
+      const p = document.createElement('p');
+      p.className = cls;
+      p.textContent = text;
+      messagesEl.appendChild(p);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    // Received directly from another browser — no server involved
+    getMessage((data, peerId) => {
+      addMessage(`${peerId.slice(0, 5)}: ${data}`, 'peer');
+    });
+
+    room.onPeerJoin(peerId => {
+      peerCountEl.textContent = Object.keys(room.getPeers()).length;
+      addMessage(`🔵 Peer ${peerId.slice(0, 5)} a rejoint`, 'peer');
+    });
+
+    room.onPeerLeave(peerId => {
+      peerCountEl.textContent = Object.keys(room.getPeers()).length;
+      addMessage(`⚪ Peer ${peerId.slice(0, 5)} est parti`, 'peer');
+    });
+
+    function send() {
+      const text = inputEl.value.trim();
+      if (!text) return;
+      sendMessage(text);           // broadcasts to all connected peers, P2P
+      addMessage(`moi: ${text}`, 'me');
+      inputEl.value = '';
+    }
+
+    sendBtn.onclick = send;
+    inputEl.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+  </script>
+</body>
+</html>
