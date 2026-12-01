@@ -3,35 +3,146 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>P2P Demo — Débranchez le serveur</title>
+<title>P2P Chat — Débranchez le serveur</title>
 <style>
-  body { font-family: system-ui, sans-serif; max-width: 600px; margin: 40px auto; padding: 0 16px; }
-  #status { padding: 8px; background: #f3f4f6; border-radius: 6px; margin-bottom: 12px; font-size: 0.9rem; }
-  #messages { border: 1px solid #ccc; height: 200px; overflow-y: auto; padding: 8px; margin-bottom: 8px; }
-  #messages p { margin: 4px 0; }
+  :root {
+    color-scheme: light dark;
+  }
+  body {
+    font-family: system-ui, sans-serif;
+    max-width: 700px;
+    margin: 40px auto;
+    padding: 0 16px;
+  }
+  h1 { font-size: 1.4rem; }
+  .card {
+    border: 1px solid #ccc3;
+    border-radius: 10px;
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+  label { display: block; margin-bottom: 4px; font-size: 0.85rem; opacity: 0.8; }
+  input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 8px;
+    font-size: 1rem;
+    margin-bottom: 10px;
+    border-radius: 6px;
+    border: 1px solid #ccc5;
+  }
+  button {
+    padding: 8px 16px;
+    font-size: 1rem;
+    border-radius: 6px;
+    border: none;
+    background: #2563eb;
+    color: white;
+    cursor: pointer;
+  }
+  button:hover { background: #1d4ed8; }
+  button.secondary { background: #6b7280; }
+  #status { padding: 8px; background: #f3f4f615; border-radius: 6px; margin-bottom: 12px; font-size: 0.9rem; }
+  #layout { display: none; gap: 16px; }
+  #chatCol { flex: 1; }
+  #peersCol { width: 180px; }
+  #messages {
+    border: 1px solid #ccc5;
+    height: 260px;
+    overflow-y: auto;
+    padding: 8px;
+    margin-bottom: 8px;
+    border-radius: 6px;
+  }
+  #messages p { margin: 4px 0; font-size: 0.95rem; }
   .me { color: #2563eb; }
   .peer { color: #16a34a; }
   .sys { color: #999; font-style: italic; }
-  input, button { font-size: 1rem; padding: 6px; }
-  #peerCount { font-weight: bold; }
+  .inputRow { display: flex; gap: 8px; }
+  .inputRow input { margin-bottom: 0; }
+  #peerList { list-style: none; padding: 0; margin: 0; }
+  #peerList li {
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: #16a34a15;
+    margin-bottom: 4px;
+    font-size: 0.9rem;
+  }
+  #roomLink {
+    font-size: 0.8rem;
+    word-break: break-all;
+    opacity: 0.8;
+    margin-top: 6px;
+    display: none;
+  }
+  #roomLink a { color: #2563eb; }
 </style>
 </head>
 <body>
-  <h1>🔌 Mini chat P2P</h1>
-  <div id="status">Connexion en cours...</div>
-  <p>Peers connectés : <span id="peerCount">0</span></p>
-  <div id="messages"></div>
-  <input id="input" placeholder="Écris un message..." />
-  <button id="send">Envoyer</button>
+
+  <h1>🔌 P2P Chat — Débranchez le serveur</h1>
+
+  <!-- LANDING: choose username + room -->
+  <div id="landing" class="card">
+    <label for="username">Ton pseudo</label>
+    <input id="username" placeholder="ex: dhia" maxlength="20" />
+
+    <label for="roomInput">Nom de la salle (ou laisse vide pour en créer une)</label>
+    <input id="roomInput" placeholder="ex: equipe-saint-joseph" maxlength="30" />
+
+    <button id="joinBtn">Rejoindre / Créer la salle</button>
+  </div>
+
+  <!-- CHAT UI, shown after joining -->
+  <div id="status"></div>
+  <div id="layout" style="display: none;">
+    <div id="chatCol" class="card">
+      <div id="messages"></div>
+      <div class="inputRow">
+        <input id="msgInput" placeholder="Écris un message..." />
+        <button id="sendBtn">Envoyer</button>
+      </div>
+    </div>
+    <div id="peersCol" class="card">
+      <strong>Peers (<span id="peerCount">0</span>)</strong>
+      <ul id="peerList"></ul>
+      <button id="leaveBtn" class="secondary" style="margin-top:10px; width:100%;">Quitter</button>
+      <div id="roomLink"></div>
+    </div>
+  </div>
 
   <script type="module">
     import { joinRoom } from 'https://esm.sh/trystero@0.20.0/mqtt';
 
+    const landingEl = document.getElementById('landing');
+    const layoutEl = document.getElementById('layout');
     const statusEl = document.getElementById('status');
     const messagesEl = document.getElementById('messages');
     const peerCountEl = document.getElementById('peerCount');
-    const inputEl = document.getElementById('input');
-    const sendBtn = document.getElementById('send');
+    const peerListEl = document.getElementById('peerList');
+    const usernameInput = document.getElementById('username');
+    const roomInput = document.getElementById('roomInput');
+    const joinBtn = document.getElementById('joinBtn');
+    const msgInput = document.getElementById('msgInput');
+    const sendBtn = document.getElementById('sendBtn');
+    const leaveBtn = document.getElementById('leaveBtn');
+    const roomLinkEl = document.getElementById('roomLink');
+
+    const APP_ID = 'nuit-de-linfo-p2p-demo-v2';
+
+    let room = null;
+    let myUsername = '';
+    let myRoomCode = '';
+    const peerNames = {}; // peerId -> username
+
+    // --- Persist username locally ---
+    usernameInput.value = localStorage.getItem('p2p_username') || '';
+
+    // --- Pre-fill room from URL (?room=xyz) for shareable links ---
+    const urlParams = new URLSearchParams(location.search);
+    if (urlParams.get('room')) {
+      roomInput.value = urlParams.get('room');
+    }
 
     function addMessage(text, cls) {
       const p = document.createElement('p');
@@ -41,56 +152,81 @@
       messagesEl.scrollTop = messagesEl.scrollHeight;
     }
 
-    function updatePeerCount() {
-      peerCountEl.textContent = Object.keys(room.getPeers()).length;
+    function randomRoomCode() {
+      return Math.random().toString(36).slice(2, 8);
     }
 
-    console.log('[P2P] Joining room...');
-    addMessage('Tentative de connexion...', 'sys');
-
-    let room;
-    try {
-      room = joinRoom({ appId: 'nuit-de-linfo-p2p-demo-v2' }, 'salle-test-1');
-      console.log('[P2P] joinRoom() called successfully', room);
-      statusEl.textContent = '✅ Room rejointe, en attente de peers...';
-    } catch (err) {
-      console.error('[P2P] joinRoom() failed:', err);
-      statusEl.textContent = '❌ Erreur: ' + err.message;
-      addMessage('Erreur de connexion: ' + err.message, 'sys');
+    function updatePeerList() {
+      peerCountEl.textContent = Object.keys(peerNames).length;
+      peerListEl.innerHTML = '';
+      for (const [id, name] of Object.entries(peerNames)) {
+        const li = document.createElement('li');
+        li.textContent = name || id.slice(0, 5);
+        peerListEl.appendChild(li);
+      }
     }
 
-    if (room) {
-      const [sendMessage, getMessage] = room.makeAction('msg');
+    joinBtn.onclick = () => {
+      myUsername = usernameInput.value.trim() || `invite-${Math.random().toString(36).slice(2,6)}`;
+      myRoomCode = roomInput.value.trim() || randomRoomCode();
 
-      getMessage((data, peerId) => {
-        console.log('[P2P] Message received from', peerId, data);
-        addMessage(`${peerId.slice(0, 5)}: ${data}`, 'peer');
+      localStorage.setItem('p2p_username', myUsername);
+
+      landingEl.style.display = 'none';
+      layoutEl.style.display = 'flex';
+      statusEl.textContent = `🔄 Connexion à la salle "${myRoomCode}"...`;
+
+      room = joinRoom({ appId: APP_ID }, myRoomCode);
+
+      const [sendMsg, getMsg] = room.makeAction('msg');
+      const [sendName, getName] = room.makeAction('name');
+
+      // Share our username with anyone who joins/is already there
+      room.onPeerJoin(peerId => {
+        sendName(myUsername, peerId); // send directly to the new peer
+        statusEl.textContent = `✅ Connecté — salle "${myRoomCode}"`;
       });
 
-      room.onPeerJoin(peerId => {
-        console.log('[P2P] Peer joined:', peerId);
-        updatePeerCount();
-        addMessage(`🔵 Peer ${peerId.slice(0, 5)} a rejoint`, 'sys');
-        statusEl.textContent = `✅ Connecté avec ${Object.keys(room.getPeers()).length} peer(s)`;
+      getName((name, peerId) => {
+        peerNames[peerId] = name;
+        updatePeerList();
+        addMessage(`🔵 ${name} a rejoint`, 'sys');
       });
 
       room.onPeerLeave(peerId => {
-        console.log('[P2P] Peer left:', peerId);
-        updatePeerCount();
-        addMessage(`⚪ Peer ${peerId.slice(0, 5)} est parti`, 'sys');
+        const name = peerNames[peerId] || peerId.slice(0, 5);
+        delete peerNames[peerId];
+        updatePeerList();
+        addMessage(`⚪ ${name} est parti`, 'sys');
       });
 
-      function send() {
-        const text = inputEl.value.trim();
-        if (!text) return;
-        sendMessage(text);
-        addMessage(`moi: ${text}`, 'me');
-        inputEl.value = '';
-      }
+      getMsg((text, peerId) => {
+        const name = peerNames[peerId] || peerId.slice(0, 5);
+        addMessage(`${name}: ${text}`, 'peer');
+      });
 
-      sendBtn.onclick = send;
-      inputEl.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+      // Show shareable link
+      const link = `${location.origin}${location.pathname}?room=${encodeURIComponent(myRoomCode)}`;
+      roomLinkEl.innerHTML = `Lien de la salle :<br><a href="${link}">${link}</a>`;
+      roomLinkEl.style.display = 'block';
+    };
+
+    function send() {
+      const text = msgInput.value.trim();
+      if (!text || !room) return;
+      const [sendMsg] = room.makeAction('msg'); // safe: makeAction is idempotent per name
+      sendMsg(text);
+      addMessage(`moi: ${text}`, 'me');
+      msgInput.value = '';
     }
+
+    sendBtn.onclick = send;
+    msgInput.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+
+    leaveBtn.onclick = () => {
+      if (room) room.leave();
+      location.reload();
+    };
   </script>
 </body>
 </html>
