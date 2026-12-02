@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>P2P Chat — signaling MQTT fait maison</title>
+<title>P2P Chat — signaling MQTT fait maison </title>
 <style>
   :root { color-scheme: light dark; }
   body { font-family: system-ui, sans-serif; max-width: 700px; margin: 40px auto; padding: 0 16px; }
@@ -40,7 +40,7 @@
 </head>
 <body>
 
-  <h1>🔌 P2P Chat — signaling MQTT fait maison</h1>
+  <h1>🔌 P2P Chat — signaling MQTT fait maison v3</h1>
 
   <div id="landing" class="card">
     <label for="username">Ton pseudo</label>
@@ -57,7 +57,9 @@
       <div class="inputRow">
         <input id="msgInput" placeholder="Écris un message..." />
         <button id="sendBtn">Envoyer</button>
+        <button id="recordBtn" class="secondary" title="Message vocal (max 60s)">🎤</button>
       </div>
+      <div id="recordStatus" style="display:none; font-size:0.8rem; color:#dc2626; margin-top:6px;"></div>
     </div>
     <div id="peersCol" class="card">
       <strong>Peers (<span id="peerCount">0</span>)</strong>
@@ -134,31 +136,87 @@
   }
 
   function saveHistory() {
-    try { localStorage.setItem(historyKey(), JSON.stringify(history)); }
-    catch (e) { dbg(`⚠️ Could not save history to localStorage: ${e.message}`); }
+    try {
+      localStorage.setItem(historyKey(), JSON.stringify(history));
+    } catch (e) {
+      // Voice messages are base64 and can be large; localStorage is only
+      // ~5-10MB per origin. On quota overflow, drop the audio payload from
+      // the oldest voice messages (keep a text placeholder) and retry,
+      // rather than silently failing to save anything at all.
+      dbg(`⚠️ localStorage quota hit while saving history — trimming oldest voice audio: ${e.message}`);
+      let trimmed = false;
+      for (const m of history) {
+        if (m.kind === 'voice' && m.audio) {
+          delete m.audio;
+          m.kind = 'text';
+          m.text = '🎤 [message vocal expiré localement]';
+          trimmed = true;
+          break;
+        }
+      }
+      if (trimmed) saveHistory();
+      else dbg('⚠️ Nothing left to trim — history may not be fully saved locally this session.');
+    }
   }
 
   function renderHistory() {
     messagesEl.innerHTML = '';
-    for (const m of history) {
-      addMessage(`${m.from === myId ? 'moi' : m.name}: ${m.text}`, m.from === myId ? 'me' : 'peer');
-    }
+    for (const m of history) renderChatMessage(m);
   }
 
-  // Adds a chat message (not a sys join/leave line) to history + storage + DOM,
-  // skipping it if we've already seen that exact id (avoids duplicates when
-  // synced history overlaps with live messages).
+  // Adds a chat message (text or voice; not a sys join/leave line) to
+  // history + storage + DOM, skipping it if we've already seen that exact id
+  // (avoids duplicates when synced history overlaps with live messages).
   function addChatMessage(m) {
     if (seenMsgIds.has(m.id)) return false;
     seenMsgIds.add(m.id);
     history.push(m);
     history.sort((a, b) => a.ts - b.ts);
     saveHistory();
-    addMessage(`${m.from === myId ? 'moi' : m.name}: ${m.text}`, m.from === myId ? 'me' : 'peer');
+    renderChatMessage(m);
     return true;
   }
 
   function makeMsgId() { return `${myId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`; }
+
+  // --- Chunked transport: WebRTC data channels have a practical safe
+  // per-message limit well under what a voice clip (or a history list that
+  // includes one) can need. Every send goes through here, splitting large
+  // payloads into pieces transparently; small ones go in a single frame.
+  const CHUNK_SIZE = 15000; // chars of JSON per frame — comfortably under the ~16KB/64KB limits browsers vary on
+
+  function sendJSON(dc, obj) {
+    const str = JSON.stringify(obj);
+    if (str.length <= CHUNK_SIZE) {
+      dc.send(JSON.stringify({ _c: 1, total: 1, part: str }));
+      return;
+    }
+    const cid = Math.random().toString(36).slice(2, 8);
+    const total = Math.ceil(str.length / CHUNK_SIZE);
+    for (let i = 0; i < total; i++) {
+      dc.send(JSON.stringify({ _c: 1, id: cid, i, total, part: str.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE) }));
+    }
+  }
+
+  function handleTransportFrame(peerId, raw) {
+    let frame;
+    try { frame = JSON.parse(raw); } catch (e) { return; }
+    if (!frame._c) return;
+    if (frame.total === 1) {
+      dispatchMessage(peerId, JSON.parse(frame.part));
+      return;
+    }
+    const entry = peers[peerId];
+    if (!entry) return;
+    entry.chunkBuf = entry.chunkBuf || {};
+    const buf = (entry.chunkBuf[frame.id] = entry.chunkBuf[frame.id] || []);
+    buf[frame.i] = frame.part;
+    if (buf.filter(p => p !== undefined).length === frame.total) {
+      const full = buf.join('');
+      delete entry.chunkBuf[frame.id];
+      dispatchMessage(peerId, JSON.parse(full));
+    }
+  }
 
   function dbg(...args) {
     const msg = args.map(a => (typeof a === 'object' ? JSON.stringify(a) : a)).join(' ');
@@ -181,6 +239,29 @@
     p.textContent = text;
     messagesEl.appendChild(p);
     messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  // Renders a stored/received message object, which may be text or voice.
+  function renderChatMessage(m) {
+    const isMe = m.from === myId;
+    const who = isMe ? 'moi' : m.name;
+    if (m.kind === 'voice') {
+      const wrap = document.createElement('p');
+      wrap.className = isMe ? 'me' : 'peer';
+      const label = document.createElement('span');
+      label.textContent = `${who}: 🎤 `;
+      const audio = document.createElement('audio');
+      audio.controls = true;
+      audio.style.verticalAlign = 'middle';
+      audio.style.height = '28px';
+      audio.src = `data:${m.mime};base64,${m.audio}`;
+      wrap.appendChild(label);
+      wrap.appendChild(audio);
+      messagesEl.appendChild(wrap);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    } else {
+      addMessage(`${who}: ${m.text}`, isMe ? 'me' : 'peer');
+    }
   }
   function randomRoomCode() { return Math.random().toString(36).slice(2, 8); }
 
@@ -299,41 +380,48 @@
       entry.dataConfirmed = true;
       updatePeerList();
       dbg(`✅ Data channel OPEN with ${peerId.slice(0,6)}`);
-      dc.send(JSON.stringify({ type: 'name', name: myUsername }));
+      sendJSON(dc, { type: 'name', name: myUsername });
       // Send our stored history so a peer who just joined (or rejoined after
       // missing messages) can catch up. Harmless if they already have it —
-      // addChatMessage on their side dedupes by id.
-      dc.send(JSON.stringify({ type: 'history', items: history }));
+      // addChatMessage on their side dedupes by id. May include voice clips,
+      // so this can span many chunks — sendJSON handles that automatically.
+      sendJSON(dc, { type: 'history', items: history });
       addMessage(`🔵 ${entry.name || peerId.slice(0,5)} a rejoint`, 'sys');
       statusEl.textContent = `✅ Connecté — salle "${myRoomCode}"`;
     };
-    dc.onmessage = ev => {
-      let data;
-      try { data = JSON.parse(ev.data); } catch (e) { return; }
-      if (data.type === 'name') {
-        entry.name = data.name;
-        updatePeerList();
-      } else if (data.type === 'msg') {
-        addChatMessage({ id: data.id, from: peerId, name: entry.name || peerId.slice(0,5), text: data.text, ts: data.ts });
-      } else if (data.type === 'history') {
-        let added = 0;
-        for (const m of data.items) {
-          // Peer ids in received history are from their perspective; keep
-          // the name they recorded so attribution stays correct either way.
-          if (!seenMsgIds.has(m.id)) added++;
-          addChatMessage(m);
-        }
-        if (added > 0) {
-          dbg(`📜 Synced ${added} message(s) of history from ${peerId.slice(0,6)}`);
-          renderHistory();
-        }
-      }
-    };
+    dc.onmessage = ev => handleTransportFrame(peerId, ev.data);
+    dc._entry = entry;
     dc.onclose = () => {
       dbg(`Data channel closed with ${peerId.slice(0,6)}`);
       entry.dataConfirmed = false;
       updatePeerList();
     };
+  }
+
+  // Called once a payload from a peer is fully reassembled (whether it came
+  // in one frame or many chunks). `data` is the original object passed to
+  // sendJSON on the sender's side.
+  function dispatchMessage(peerId, data) {
+    const entry = peers[peerId];
+    if (!entry) return;
+    if (data.type === 'name') {
+      entry.name = data.name;
+      updatePeerList();
+    } else if (data.type === 'msg') {
+      // data already carries kind ('text' or 'voice') plus whichever of
+      // text / mime+audio applies — just attribute it to the right peer.
+      addChatMessage({ ...data, from: peerId, name: entry.name || peerId.slice(0,5) });
+    } else if (data.type === 'history') {
+      let added = 0;
+      for (const m of data.items) {
+        if (!seenMsgIds.has(m.id)) added++;
+        addChatMessage(m);
+      }
+      if (added > 0) {
+        dbg(`📜 Synced ${added} message(s) of history from ${peerId.slice(0,6)}`);
+        renderHistory();
+      }
+    }
   }
 
   function handleSignal(msg) {
@@ -397,28 +485,101 @@
     roomLinkEl.style.display = 'block';
   };
 
-  function send() {
-    const text = msgInput.value.trim();
-    if (!text) return;
-    const m = { id: makeMsgId(), from: myId, name: myUsername, text, ts: Date.now() };
+  function broadcast(obj) {
     let sentToAnyone = false;
     for (const id in peers) {
       const entry = peers[id];
       if (entry.dc && entry.dc.readyState === 'open') {
-        entry.dc.send(JSON.stringify({ type: 'msg', id: m.id, text: m.text, ts: m.ts }));
+        sendJSON(entry.dc, obj);
         sentToAnyone = true;
       }
     }
-    if (sentToAnyone) {
-      dbg(`Sent message: "${text}"`);
-    } else {
-      dbg(`⚠️ "${text}" sent to no one yet — stored locally, will sync to peers who connect later`);
-    }
+    return sentToAnyone;
+  }
+
+  function send() {
+    const text = msgInput.value.trim();
+    if (!text) return;
+    const m = { id: makeMsgId(), from: myId, name: myUsername, kind: 'text', text, ts: Date.now() };
+    const sentToAnyone = broadcast({ type: 'msg', ...m });
+    dbg(sentToAnyone
+      ? `Sent message: "${text}"`
+      : `⚠️ "${text}" sent to no one yet — stored locally, will sync to peers who connect later`);
     addChatMessage(m);
     msgInput.value = '';
   }
   sendBtn.onclick = send;
   msgInput.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+
+  // --- Voice messages ---
+  const recordBtn = document.getElementById('recordBtn');
+  const recordStatusEl = document.getElementById('recordStatus');
+  const MAX_RECORD_MS = 60000;
+  let mediaRecorder = null;
+  let recordedChunks = [];
+  let recordStream = null;
+  let recordTimer = null;
+  let recordStartedAt = 0;
+
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(reader.result.split(',')[1]);
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function startRecording() {
+    try {
+      recordStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (err) {
+      dbg(`❌ Micro inaccessible: ${err.message}`);
+      alert("Impossible d'accéder au microphone : " + err.message);
+      return;
+    }
+    recordedChunks = [];
+    mediaRecorder = new MediaRecorder(recordStream);
+    mediaRecorder.ondataavailable = e => { if (e.data.size > 0) recordedChunks.push(e.data); };
+    mediaRecorder.onstop = onRecordingStopped;
+    mediaRecorder.start();
+    recordStartedAt = Date.now();
+    recordBtn.textContent = '⏹️';
+    recordStatusEl.style.display = 'block';
+    recordStatusEl.textContent = '🔴 Enregistrement… (max 60s)';
+    recordTimer = setInterval(() => {
+      const elapsed = Math.round((Date.now() - recordStartedAt) / 1000);
+      recordStatusEl.textContent = `🔴 Enregistrement… ${elapsed}s (max 60s)`;
+      if (elapsed >= MAX_RECORD_MS / 1000) stopRecording();
+    }, 500);
+    dbg('🎤 Recording started');
+  }
+
+  function stopRecording() {
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+    if (recordStream) recordStream.getTracks().forEach(t => t.stop());
+    clearInterval(recordTimer);
+    recordBtn.textContent = '🎤';
+    recordStatusEl.style.display = 'none';
+  }
+
+  async function onRecordingStopped() {
+    dbg('🎤 Recording stopped, encoding...');
+    const mime = mediaRecorder.mimeType || 'audio/webm';
+    const blob = new Blob(recordedChunks, { type: mime });
+    const base64 = await blobToBase64(blob);
+    const m = { id: makeMsgId(), from: myId, name: myUsername, kind: 'voice', mime, audio: base64, ts: Date.now() };
+    const sentToAnyone = broadcast({ type: 'msg', ...m });
+    dbg(sentToAnyone
+      ? `Sent voice message (${Math.round(base64.length / 1024)} KB base64)`
+      : `⚠️ Voice message sent to no one yet — stored locally, will sync to peers who connect later`);
+    addChatMessage(m);
+  }
+
+  recordBtn.onclick = () => {
+    if (mediaRecorder && mediaRecorder.state === 'recording') stopRecording();
+    else startRecording();
+  };
 
   leaveBtn.onclick = () => {
     if (mqttClient) {
