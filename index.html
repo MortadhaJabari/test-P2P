@@ -40,7 +40,7 @@
 </head>
 <body>
 
-  <h1>🔌 P2P Chat — signaling MQTT fait maison v2</h1>
+  <h1>🔌 P2P Chat — signaling MQTT fait maison</h1>
 
   <div id="landing" class="card">
     <label for="username">Ton pseudo</label>
@@ -115,6 +115,50 @@
   let brokerIndex = 0;
 
   const peers = {}; // peerId -> { pc, dc, name, dataConfirmed }
+
+  // --- Chat history: persisted locally per room, and synced to new peers
+  // over the data channel (localStorage itself never leaves your browser —
+  // syncing to someone who just joined has to happen peer-to-peer).
+  let history = [];          // [{ id, from, name, text, ts }]
+  const seenMsgIds = new Set();
+
+  function historyKey() { return `p2p_history:${myRoomCode}`; }
+
+  function loadHistory() {
+    try {
+      const raw = localStorage.getItem(historyKey());
+      history = raw ? JSON.parse(raw) : [];
+    } catch (e) { history = []; }
+    seenMsgIds.clear();
+    history.forEach(m => seenMsgIds.add(m.id));
+  }
+
+  function saveHistory() {
+    try { localStorage.setItem(historyKey(), JSON.stringify(history)); }
+    catch (e) { dbg(`⚠️ Could not save history to localStorage: ${e.message}`); }
+  }
+
+  function renderHistory() {
+    messagesEl.innerHTML = '';
+    for (const m of history) {
+      addMessage(`${m.from === myId ? 'moi' : m.name}: ${m.text}`, m.from === myId ? 'me' : 'peer');
+    }
+  }
+
+  // Adds a chat message (not a sys join/leave line) to history + storage + DOM,
+  // skipping it if we've already seen that exact id (avoids duplicates when
+  // synced history overlaps with live messages).
+  function addChatMessage(m) {
+    if (seenMsgIds.has(m.id)) return false;
+    seenMsgIds.add(m.id);
+    history.push(m);
+    history.sort((a, b) => a.ts - b.ts);
+    saveHistory();
+    addMessage(`${m.from === myId ? 'moi' : m.name}: ${m.text}`, m.from === myId ? 'me' : 'peer');
+    return true;
+  }
+
+  function makeMsgId() { return `${myId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`; }
 
   function dbg(...args) {
     const msg = args.map(a => (typeof a === 'object' ? JSON.stringify(a) : a)).join(' ');
@@ -256,6 +300,10 @@
       updatePeerList();
       dbg(`✅ Data channel OPEN with ${peerId.slice(0,6)}`);
       dc.send(JSON.stringify({ type: 'name', name: myUsername }));
+      // Send our stored history so a peer who just joined (or rejoined after
+      // missing messages) can catch up. Harmless if they already have it —
+      // addChatMessage on their side dedupes by id.
+      dc.send(JSON.stringify({ type: 'history', items: history }));
       addMessage(`🔵 ${entry.name || peerId.slice(0,5)} a rejoint`, 'sys');
       statusEl.textContent = `✅ Connecté — salle "${myRoomCode}"`;
     };
@@ -266,7 +314,19 @@
         entry.name = data.name;
         updatePeerList();
       } else if (data.type === 'msg') {
-        addMessage(`${entry.name || peerId.slice(0,5)}: ${data.text}`, 'peer');
+        addChatMessage({ id: data.id, from: peerId, name: entry.name || peerId.slice(0,5), text: data.text, ts: data.ts });
+      } else if (data.type === 'history') {
+        let added = 0;
+        for (const m of data.items) {
+          // Peer ids in received history are from their perspective; keep
+          // the name they recorded so attribution stays correct either way.
+          if (!seenMsgIds.has(m.id)) added++;
+          addChatMessage(m);
+        }
+        if (added > 0) {
+          dbg(`📜 Synced ${added} message(s) of history from ${peerId.slice(0,6)}`);
+          renderHistory();
+        }
       }
     };
     dc.onclose = () => {
@@ -326,6 +386,10 @@
     statusEl.textContent = `🔄 Connexion à la salle "${myRoomCode}"...`;
     dbg(`Joining room "${myRoomCode}" as "${myUsername}" (id ${myId}) via hand-rolled MQTT signaling...`);
 
+    loadHistory();
+    renderHistory();
+    if (history.length) dbg(`📜 Loaded ${history.length} message(s) from this browser's local history for room "${myRoomCode}"`);
+
     connectMqtt();
 
     const link = `${location.origin}${location.pathname}?room=${encodeURIComponent(myRoomCode)}`;
@@ -336,20 +400,21 @@
   function send() {
     const text = msgInput.value.trim();
     if (!text) return;
+    const m = { id: makeMsgId(), from: myId, name: myUsername, text, ts: Date.now() };
     let sentToAnyone = false;
     for (const id in peers) {
       const entry = peers[id];
       if (entry.dc && entry.dc.readyState === 'open') {
-        entry.dc.send(JSON.stringify({ type: 'msg', text }));
+        entry.dc.send(JSON.stringify({ type: 'msg', id: m.id, text: m.text, ts: m.ts }));
         sentToAnyone = true;
       }
     }
     if (sentToAnyone) {
       dbg(`Sent message: "${text}"`);
     } else {
-      dbg(`⚠️ "${text}" not sent — no peer has an open data channel yet`);
+      dbg(`⚠️ "${text}" sent to no one yet — stored locally, will sync to peers who connect later`);
     }
-    addMessage(`moi: ${text}`, 'me');
+    addChatMessage(m);
     msgInput.value = '';
   }
   sendBtn.onclick = send;
