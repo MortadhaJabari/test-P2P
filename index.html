@@ -20,6 +20,8 @@
   }
   button:hover { background: #1d4ed8; }
   button.secondary { background: #6b7280; }
+  button.live { background: #dc2626; }
+  button.live:hover { background: #b91c1c; }
   #status { padding: 8px; background: #f3f4f615; border-radius: 6px; margin-bottom: 12px; font-size: 0.9rem; }
   #layout { display: none; gap: 16px; }
   #chatCol { flex: 1; }
@@ -28,6 +30,8 @@
   #messages p { margin: 4px 0; font-size: 0.95rem; }
   .me { color: #2563eb; } .peer { color: #16a34a; } .sys { color: #999; font-style: italic; }
   .inputRow { display: flex; gap: 8px; } .inputRow input { margin-bottom: 0; }
+  #voiceRow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+  #voiceInfo { font-size: 0.8rem; opacity: 0.8; }
   #peerList { list-style: none; padding: 0; margin: 0; }
   #peerList li { padding: 6px 8px; border-radius: 6px; background: #16a34a15; margin-bottom: 4px; font-size: 0.9rem; }
   #roomLink { font-size: 0.8rem; word-break: break-all; opacity: 0.8; margin-top: 6px; display: none; }
@@ -40,7 +44,7 @@
 </head>
 <body>
 
-  <h1>🔌 P2P Chat — signaling MQTT fait maison v3</h1>
+  <h1>🔌 P2P Chat — signaling MQTT fait maison v4</h1>
 
   <div id="landing" class="card">
     <label for="username">Ton pseudo</label>
@@ -60,6 +64,12 @@
         <button id="recordBtn" class="secondary" title="Message vocal (max 60s)">🎤</button>
       </div>
       <div id="recordStatus" style="display:none; font-size:0.8rem; color:#dc2626; margin-top:6px;"></div>
+      <div id="voiceRow">
+        <button id="voiceBtn" class="secondary" title="Appel vocal en direct avec toute la salle">📞 Rejoindre le vocal</button>
+        <button id="muteBtn" class="secondary" style="display:none;">🎙️ Micro activé</button>
+        <span id="voiceInfo"></span>
+      </div>
+      <div id="audioHost" style="display:none;"></div>
     </div>
     <div id="peersCol" class="card">
       <strong>Peers (<span id="peerCount">0</span>)</strong>
@@ -88,6 +98,10 @@
   const leaveBtn = document.getElementById('leaveBtn');
   const roomLinkEl = document.getElementById('roomLink');
   const debugPanelEl = document.getElementById('debugPanel');
+  const voiceBtn = document.getElementById('voiceBtn');
+  const muteBtn = document.getElementById('muteBtn');
+  const voiceInfoEl = document.getElementById('voiceInfo');
+  const audioHostEl = document.getElementById('audioHost');
 
   const APP_ID = 'nuit-de-linfo-p2p-custom-v1';
 
@@ -116,7 +130,13 @@
   let mqttClient = null;
   let brokerIndex = 0;
 
-  const peers = {}; // peerId -> { pc, dc, name, dataConfirmed }
+  const peers = {}; // peerId -> { pc, dc, name, dataConfirmed, audioTx, audioEl, voice }
+
+  // --- Live voice state ---
+  let voiceActive = false;   // are we in the voice call?
+  let voiceMuted = false;
+  let localStream = null;
+  let localTrack = null;
 
   // --- Chat history: persisted locally per room, and synced to new peers
   // over the data channel (localStorage itself never leaves your browser —
@@ -272,7 +292,8 @@
     for (const id of ids) {
       const p = peers[id];
       const li = document.createElement('li');
-      li.textContent = `${p.dataConfirmed ? '🟢' : '🟡'} ${p.name || id.slice(0, 5)}`;
+      const voiceIcon = p.voice === 'on' ? ' 🎙️' : p.voice === 'muted' ? ' 🔇' : '';
+      li.textContent = `${p.dataConfirmed ? '🟢' : '🟡'} ${p.name || id.slice(0, 5)}${voiceIcon}`;
       peerListEl.appendChild(li);
     }
   }
@@ -342,12 +363,103 @@
     }
   }
 
+  // --- Live voice helpers ---
+  // Design: every peer connection is created with ONE audio transceiver from
+  // the very first offer/answer (direction sendrecv, no track yet). Joining or
+  // leaving the call is then just sender.replaceTrack(track | null), which
+  // needs NO renegotiation — so no extra offer/answer round-trips over MQTT
+  // and no glare to worry about.
+  function attachVoiceToPeer(entry) {
+    if (!entry || !entry.audioTx) return;
+    entry.audioTx.sender
+      .replaceTrack(voiceActive ? localTrack : null)
+      .catch(err => dbg(`⚠️ replaceTrack failed: ${err.message}`));
+  }
+
+  function setupRemoteAudio(entry, pc) {
+    const audioEl = document.createElement('audio');
+    audioEl.autoplay = true;
+    audioEl.playsInline = true;
+    audioHostEl.appendChild(audioEl);
+    entry.audioEl = audioEl;
+    pc.ontrack = e => {
+      audioEl.srcObject = (e.streams && e.streams[0]) || new MediaStream([e.track]);
+      audioEl.play().catch(err => dbg(`⚠️ Audio autoplay blocked (click anywhere on the page): ${err.message}`));
+    };
+  }
+
+  function sendVoiceState(dc) {
+    sendJSON(dc, { type: 'voice', active: voiceActive, muted: voiceMuted });
+  }
+
+  function updateVoiceUI() {
+    if (voiceActive) {
+      voiceBtn.textContent = '📴 Quitter le vocal';
+      voiceBtn.className = 'live';
+      muteBtn.style.display = '';
+      muteBtn.textContent = voiceMuted ? '🔇 Micro coupé' : '🎙️ Micro activé';
+      voiceInfoEl.textContent = '🔴 En direct';
+    } else {
+      voiceBtn.textContent = '📞 Rejoindre le vocal';
+      voiceBtn.className = 'secondary';
+      muteBtn.style.display = 'none';
+      voiceInfoEl.textContent = '';
+    }
+  }
+
+  async function joinVoice() {
+    try {
+      localStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    } catch (err) {
+      dbg(`❌ Micro inaccessible: ${err.message}`);
+      alert("Impossible d'accéder au microphone : " + err.message);
+      return;
+    }
+    localTrack = localStream.getAudioTracks()[0];
+    voiceActive = true;
+    voiceMuted = false;
+    localTrack.enabled = true;
+    for (const id in peers) attachVoiceToPeer(peers[id]);
+    broadcast({ type: 'voice', active: true, muted: false });
+    updateVoiceUI();
+    addMessage('🔴 Tu as rejoint le vocal', 'sys');
+    dbg('📞 Joined live voice');
+  }
+
+  function leaveVoice() {
+    voiceActive = false;
+    voiceMuted = false;
+    for (const id in peers) attachVoiceToPeer(peers[id]); // replaces track with null
+    if (localStream) localStream.getTracks().forEach(t => t.stop());
+    localStream = null;
+    localTrack = null;
+    broadcast({ type: 'voice', active: false, muted: false });
+    updateVoiceUI();
+    addMessage('⚪ Tu as quitté le vocal', 'sys');
+    dbg('📴 Left live voice');
+  }
+
+  function toggleMute() {
+    if (!voiceActive || !localTrack) return;
+    voiceMuted = !voiceMuted;
+    localTrack.enabled = !voiceMuted;
+    broadcast({ type: 'voice', active: true, muted: voiceMuted });
+    updateVoiceUI();
+  }
+
+  voiceBtn.onclick = () => { voiceActive ? leaveVoice() : joinVoice(); };
+  muteBtn.onclick = toggleMute;
+
   function createPeer(peerId, name, isInitiator) {
     dbg(`Creating RTCPeerConnection with ${peerId.slice(0,6)} (initiator: ${isInitiator})`);
     const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS, iceTransportPolicy: 'relay' });
-    const entry = { pc, dc: null, name, dataConfirmed: false };
+    const entry = { pc, dc: null, name, dataConfirmed: false, audioTx: null, audioEl: null, voice: null };
     peers[peerId] = entry;
     updatePeerList();
+
+    setupRemoteAudio(entry, pc);
 
     pc.onicecandidate = e => {
       if (e.candidate) {
@@ -364,6 +476,9 @@
     if (isInitiator) {
       const dc = pc.createDataChannel('chat');
       wireDataChannel(peerId, dc);
+      // Reserve the audio slot in the very first offer (see comment above).
+      entry.audioTx = pc.addTransceiver('audio', { direction: 'sendrecv' });
+      attachVoiceToPeer(entry); // no-op unless we're already in the call
       pc.createOffer()
         .then(offer => pc.setLocalDescription(offer))
         .then(() => publish(toTopic(peerId), { from: myId, type: 'offer', payload: pc.localDescription }))
@@ -381,6 +496,8 @@
       updatePeerList();
       dbg(`✅ Data channel OPEN with ${peerId.slice(0,6)}`);
       sendJSON(dc, { type: 'name', name: myUsername });
+      // Tell the newcomer whether we're currently in the voice call.
+      if (voiceActive) sendVoiceState(dc);
       // Send our stored history so a peer who just joined (or rejoined after
       // missing messages) can catch up. Harmless if they already have it —
       // addChatMessage on their side dedupes by id. May include voice clips,
@@ -407,6 +524,9 @@
     if (data.type === 'name') {
       entry.name = data.name;
       updatePeerList();
+    } else if (data.type === 'voice') {
+      entry.voice = data.active ? (data.muted ? 'muted' : 'on') : null;
+      updatePeerList();
     } else if (data.type === 'msg') {
       // data already carries kind ('text' or 'voice') plus whichever of
       // text / mime+audio applies — just attribute it to the right peer.
@@ -431,9 +551,21 @@
       if (!peers[from] || !peers[from].pc) {
         createPeer(from, peers[from]?.name, false);
       }
-      const pc = peers[from].pc;
+      const entry = peers[from];
+      const pc = entry.pc;
       pc.setRemoteDescription(payload)
-        .then(() => pc.createAnswer())
+        .then(() => {
+          // The offer carries the audio m-line; by default our side of it
+          // would be recvonly. Flip it to sendrecv BEFORE answering so we can
+          // later send our mic with replaceTrack, without renegotiating.
+          const tx = pc.getTransceivers().find(t => t.receiver && t.receiver.track && t.receiver.track.kind === 'audio');
+          if (tx) {
+            tx.direction = 'sendrecv';
+            entry.audioTx = tx;
+            attachVoiceToPeer(entry); // no-op unless we're already in the call
+          }
+          return pc.createAnswer();
+        })
         .then(answer => pc.setLocalDescription(answer))
         .then(() => publish(toTopic(from), { from: myId, type: 'answer', payload: pc.localDescription }))
         .catch(err => dbg(`❌ Failed to answer offer from ${from.slice(0,6)}: ${err.message}`));
@@ -459,6 +591,10 @@
     if (!entry) return;
     try { entry.dc && entry.dc.close(); } catch (e) {}
     try { entry.pc && entry.pc.close(); } catch (e) {}
+    if (entry.audioEl) {
+      entry.audioEl.srcObject = null;
+      entry.audioEl.remove();
+    }
     addMessage(`⚪ ${entry.name || peerId.slice(0,5)} est parti`, 'sys');
     delete peers[peerId];
     updatePeerList();
@@ -511,7 +647,7 @@
   sendBtn.onclick = send;
   msgInput.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
 
-  // --- Voice messages ---
+  // --- Voice messages (recorded clips) ---
   const recordBtn = document.getElementById('recordBtn');
   const recordStatusEl = document.getElementById('recordStatus');
   const MAX_RECORD_MS = 60000;
@@ -582,6 +718,7 @@
   };
 
   leaveBtn.onclick = () => {
+    if (voiceActive) leaveVoice();
     if (mqttClient) {
       publish(presenceTopic(), { id: myId, name: myUsername, type: 'bye' });
       mqttClient.end(true);
