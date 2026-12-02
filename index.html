@@ -3,42 +3,20 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>P2P Chat — MQTT signaling test</title>
+<title>P2P Chat — signaling MQTT fait maison</title>
 <style>
-  :root {
-    color-scheme: light dark;
-  }
-  body {
-    font-family: system-ui, sans-serif;
-    max-width: 700px;
-    margin: 40px auto;
-    padding: 0 16px;
-  }
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, sans-serif; max-width: 700px; margin: 40px auto; padding: 0 16px; }
   h1 { font-size: 1.4rem; }
-  .card {
-    border: 1px solid #ccc3;
-    border-radius: 10px;
-    padding: 16px;
-    margin-bottom: 16px;
-  }
+  .card { border: 1px solid #ccc3; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
   label { display: block; margin-bottom: 4px; font-size: 0.85rem; opacity: 0.8; }
   input {
-    width: 100%;
-    box-sizing: border-box;
-    padding: 8px;
-    font-size: 1rem;
-    margin-bottom: 10px;
-    border-radius: 6px;
-    border: 1px solid #ccc5;
+    width: 100%; box-sizing: border-box; padding: 8px; font-size: 1rem;
+    margin-bottom: 10px; border-radius: 6px; border: 1px solid #ccc5;
   }
   button {
-    padding: 8px 16px;
-    font-size: 1rem;
-    border-radius: 6px;
-    border: none;
-    background: #2563eb;
-    color: white;
-    cursor: pointer;
+    padding: 8px 16px; font-size: 1rem; border-radius: 6px; border: none;
+    background: #2563eb; color: white; cursor: pointer;
   }
   button:hover { background: #1d4ed8; }
   button.secondary { background: #6b7280; }
@@ -46,65 +24,32 @@
   #layout { display: none; gap: 16px; }
   #chatCol { flex: 1; }
   #peersCol { width: 180px; }
-  #messages {
-    border: 1px solid #ccc5;
-    height: 260px;
-    overflow-y: auto;
-    padding: 8px;
-    margin-bottom: 8px;
-    border-radius: 6px;
-  }
+  #messages { border: 1px solid #ccc5; height: 260px; overflow-y: auto; padding: 8px; margin-bottom: 8px; border-radius: 6px; }
   #messages p { margin: 4px 0; font-size: 0.95rem; }
-  .me { color: #2563eb; }
-  .peer { color: #16a34a; }
-  .sys { color: #999; font-style: italic; }
-  .inputRow { display: flex; gap: 8px; }
-  .inputRow input { margin-bottom: 0; }
+  .me { color: #2563eb; } .peer { color: #16a34a; } .sys { color: #999; font-style: italic; }
+  .inputRow { display: flex; gap: 8px; } .inputRow input { margin-bottom: 0; }
   #peerList { list-style: none; padding: 0; margin: 0; }
-  #peerList li {
-    padding: 6px 8px;
-    border-radius: 6px;
-    background: #16a34a15;
-    margin-bottom: 4px;
-    font-size: 0.9rem;
-  }
-  #roomLink {
-    font-size: 0.8rem;
-    word-break: break-all;
-    opacity: 0.8;
-    margin-top: 6px;
-    display: none;
-  }
+  #peerList li { padding: 6px 8px; border-radius: 6px; background: #16a34a15; margin-bottom: 4px; font-size: 0.9rem; }
+  #roomLink { font-size: 0.8rem; word-break: break-all; opacity: 0.8; margin-top: 6px; display: none; }
   #roomLink a { color: #2563eb; }
   #debugPanel {
-    font-family: monospace;
-    font-size: 0.75rem;
-    background: #0000000a;
-    border-radius: 6px;
-    padding: 8px;
-    margin-top: 10px;
-    max-height: 150px;
-    overflow-y: auto;
-    white-space: pre-wrap;
+    font-family: monospace; font-size: 0.75rem; background: #0000000a; border-radius: 6px;
+    padding: 8px; margin-top: 10px; max-height: 220px; overflow-y: auto; white-space: pre-wrap;
   }
 </style>
 </head>
 <body>
 
-  <h1>🔌 P2P Chat — MQTT signaling test v3</h1>
+  <h1>🔌 P2P Chat — signaling MQTT fait maison</h1>
 
-  <!-- LANDING: choose username + room -->
   <div id="landing" class="card">
     <label for="username">Ton pseudo</label>
     <input id="username" placeholder="ex: dhia" maxlength="20" />
-
     <label for="roomInput">Nom de la salle (ou laisse vide pour en créer une)</label>
     <input id="roomInput" placeholder="ex: equipe-saint-joseph" maxlength="30" />
-
     <button id="joinBtn">Rejoindre / Créer la salle</button>
   </div>
 
-  <!-- CHAT UI, shown after joining -->
   <div id="status"></div>
   <div id="layout" style="display: none;">
     <div id="chatCol" class="card">
@@ -124,219 +69,290 @@
 
   <div id="debugPanel"></div>
 
-  <script type="module">
-    // --- CHANGED: explicit /mqtt strategy instead of the default
-    // (which is Nostr on newer trystero, or torrent on 0.20.x — either
-    // way, not the strategy we're testing here). MQTT is ranked the most
-    // robust of the decentralized strategies by Trystero's own docs.
-    // --- TEMP TEST: trying latest to see if the ~50s offerTtl
-    // ICE-restart bug (trystero issue #204) has been fixed since 0.20.0.
-    // Newer Trystero split strategies into their own packages, so the old
-    // "trystero/mqtt" subpath 404s now — it's @trystero-p2p/mqtt instead.
-    import { joinRoom } from 'https://esm.sh/@trystero-p2p/mqtt@latest';
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script>
+(() => {
+  const landingEl = document.getElementById('landing');
+  const layoutEl = document.getElementById('layout');
+  const statusEl = document.getElementById('status');
+  const messagesEl = document.getElementById('messages');
+  const peerCountEl = document.getElementById('peerCount');
+  const peerListEl = document.getElementById('peerList');
+  const usernameInput = document.getElementById('username');
+  const roomInput = document.getElementById('roomInput');
+  const joinBtn = document.getElementById('joinBtn');
+  const msgInput = document.getElementById('msgInput');
+  const sendBtn = document.getElementById('sendBtn');
+  const leaveBtn = document.getElementById('leaveBtn');
+  const roomLinkEl = document.getElementById('roomLink');
+  const debugPanelEl = document.getElementById('debugPanel');
 
-    const landingEl = document.getElementById('landing');
-    const layoutEl = document.getElementById('layout');
-    const statusEl = document.getElementById('status');
-    const messagesEl = document.getElementById('messages');
-    const peerCountEl = document.getElementById('peerCount');
-    const peerListEl = document.getElementById('peerList');
-    const usernameInput = document.getElementById('username');
-    const roomInput = document.getElementById('roomInput');
-    const joinBtn = document.getElementById('joinBtn');
-    const msgInput = document.getElementById('msgInput');
-    const sendBtn = document.getElementById('sendBtn');
-    const leaveBtn = document.getElementById('leaveBtn');
-    const roomLinkEl = document.getElementById('roomLink');
-    const debugPanelEl = document.getElementById('debugPanel');
+  const APP_ID = 'nuit-de-linfo-p2p-custom-v1';
 
-    const APP_ID = 'nuit-de-linfo-p2p-demo-v2';
+  // Confirmed reachable earlier with the connectivity tester.
+  const BROKER_URLS = [
+    'wss://broker.emqx.io:8084/mqtt',
+    'wss://broker.hivemq.com:8884/mqtt',
+    'wss://test.mosquitto.org:8081',
+  ];
 
-    let room = null;
-    let myUsername = '';
-    let myRoomCode = '';
-    const peerNames = {}; // peerId -> username
-    const peerJoinTimestamps = {}; // peerId -> time joined (signaling)
-    const peerDataConfirmed = {}; // peerId -> true once we've exchanged real data
+  // Relay-only TURN — confirmed cross-LAN relay reachability earlier.
+  // Swap credentials here if you move to a different provider.
+  const ICE_SERVERS = [
+    { urls: 'stun:freestun.net:3478' },
+    { urls: 'turn:freestun.net:3478', username: 'free', credential: 'free' },
+  ];
 
-    // --- Debug logger: logs to console AND visible panel ---
-    function dbg(...args) {
-      const msg = args.map(a => (typeof a === 'object' ? JSON.stringify(a) : a)).join(' ');
-      console.log('[P2P]', ...args);
-      const line = document.createElement('div');
-      line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
-      debugPanelEl.appendChild(line);
-      debugPanelEl.scrollTop = debugPanelEl.scrollHeight;
+  const myId = Math.random().toString(36).slice(2, 10);
+  let myUsername = '';
+  let myRoomCode = '';
+  let mqttClient = null;
+  let brokerIndex = 0;
+
+  const peers = {}; // peerId -> { pc, dc, name, dataConfirmed }
+
+  function dbg(...args) {
+    const msg = args.map(a => (typeof a === 'object' ? JSON.stringify(a) : a)).join(' ');
+    console.log('[P2P]', ...args);
+    const line = document.createElement('div');
+    line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+    debugPanelEl.appendChild(line);
+    debugPanelEl.scrollTop = debugPanelEl.scrollHeight;
+  }
+  window.addEventListener('unhandledrejection', e => dbg('⚠️ Unhandled rejection:', e.reason?.message || e.reason));
+  window.addEventListener('error', e => dbg('⚠️ Window error:', e.message));
+
+  usernameInput.value = localStorage.getItem('p2p_username') || '';
+  const urlParams = new URLSearchParams(location.search);
+  if (urlParams.get('room')) roomInput.value = urlParams.get('room');
+
+  function addMessage(text, cls) {
+    const p = document.createElement('p');
+    p.className = cls;
+    p.textContent = text;
+    messagesEl.appendChild(p);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+  function randomRoomCode() { return Math.random().toString(36).slice(2, 8); }
+
+  function updatePeerList() {
+    const ids = Object.keys(peers);
+    peerCountEl.textContent = ids.length;
+    peerListEl.innerHTML = '';
+    for (const id of ids) {
+      const p = peers[id];
+      const li = document.createElement('li');
+      li.textContent = `${p.dataConfirmed ? '🟢' : '🟡'} ${p.name || id.slice(0, 5)}`;
+      peerListEl.appendChild(li);
     }
+  }
 
-    window.addEventListener('unhandledrejection', e => {
-      dbg('⚠️ Unhandled rejection:', e.reason?.message || e.reason);
+  // --- Topic layout ---
+  // <APP_ID>/<room>/presence  -> {id, name, type:'hello'|'bye'}   (broadcast, everyone subscribes)
+  // <APP_ID>/<room>/to/<id>   -> {from, type:'offer'|'answer'|'candidate', payload}  (targeted, only <id> subscribes)
+  function presenceTopic() { return `${APP_ID}/${myRoomCode}/presence`; }
+  function toTopic(id) { return `${APP_ID}/${myRoomCode}/to/${id}`; }
+
+  function publish(topic, data) {
+    mqttClient.publish(topic, JSON.stringify(data));
+  }
+
+  function connectMqtt() {
+    const url = BROKER_URLS[brokerIndex % BROKER_URLS.length];
+    dbg(`Connecting to MQTT broker: ${url}`);
+    mqttClient = mqtt.connect(url, { connectTimeout: 8000, reconnectPeriod: 0 });
+
+    mqttClient.on('connect', () => {
+      dbg('✅ MQTT connected. Subscribing to presence + my own signal topic...');
+      mqttClient.subscribe(presenceTopic());
+      mqttClient.subscribe(toTopic(myId));
+      statusEl.textContent = `🔄 Connecté au broker — annonce dans la salle "${myRoomCode}"...`;
+      // Announce myself. Existing peers will reply with their own hello.
+      publish(presenceTopic(), { id: myId, name: myUsername, type: 'hello' });
     });
-    window.addEventListener('error', e => {
-      dbg('⚠️ Window error:', e.message);
+
+    mqttClient.on('message', (topic, buf) => {
+      let msg;
+      try { msg = JSON.parse(buf.toString()); } catch (e) { return; }
+      if (topic === presenceTopic()) handlePresence(msg);
+      else if (topic === toTopic(myId)) handleSignal(msg);
     });
 
-    // --- Persist username locally ---
-    usernameInput.value = localStorage.getItem('p2p_username') || '';
+    mqttClient.on('error', err => {
+      dbg(`❌ MQTT error on ${url}: ${err.message}`);
+    });
 
-    // --- Pre-fill room from URL (?room=xyz) for shareable links ---
-    const urlParams = new URLSearchParams(location.search);
-    if (urlParams.get('room')) {
-      roomInput.value = urlParams.get('room');
+    mqttClient.on('close', () => {
+      dbg(`MQTT connection to ${url} closed.`);
+    });
+  }
+
+  function handlePresence(msg) {
+    if (msg.id === myId) return; // ignore our own broadcast
+    if (msg.type === 'hello') {
+      dbg(`👋 Presence: "${msg.name}" (${msg.id.slice(0,6)}) announced itself`);
+      // Reply so the new peer knows about us too, even if we joined earlier.
+      publish(presenceTopic(), { id: myId, name: myUsername, type: 'hello-ack' });
+      // Only the side with the LARGER id creates the offer, to avoid both
+      // sides offering at once (glare) — no pooled/stale offers, no TTL.
+      if (!peers[msg.id] && myId > msg.id) {
+        createPeer(msg.id, msg.name, true);
+      } else if (!peers[msg.id]) {
+        // We'll wait for their offer; still track the name for the peer list.
+        peers[msg.id] = { pc: null, dc: null, name: msg.name, dataConfirmed: false };
+        updatePeerList();
+      }
+    } else if (msg.type === 'hello-ack') {
+      if (!peers[msg.id] && myId > msg.id) {
+        createPeer(msg.id, msg.name, true);
+      }
+    } else if (msg.type === 'bye') {
+      dbg(`⚪ Presence: "${msg.name || msg.id.slice(0,6)}" left`);
+      removePeer(msg.id);
     }
+  }
 
-    function addMessage(text, cls) {
-      const p = document.createElement('p');
-      p.className = cls;
-      p.textContent = text;
-      messagesEl.appendChild(p);
-      messagesEl.scrollTop = messagesEl.scrollHeight;
+  function createPeer(peerId, name, isInitiator) {
+    dbg(`Creating RTCPeerConnection with ${peerId.slice(0,6)} (initiator: ${isInitiator})`);
+    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS, iceTransportPolicy: 'relay' });
+    const entry = { pc, dc: null, name, dataConfirmed: false };
+    peers[peerId] = entry;
+    updatePeerList();
+
+    pc.onicecandidate = e => {
+      if (e.candidate) {
+        publish(toTopic(peerId), { from: myId, type: 'candidate', payload: e.candidate });
+      }
+    };
+    pc.onconnectionstatechange = () => {
+      dbg(`Connection state with ${peerId.slice(0,6)}: ${pc.connectionState}`);
+      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+        removePeer(peerId);
+      }
+    };
+
+    if (isInitiator) {
+      const dc = pc.createDataChannel('chat');
+      wireDataChannel(peerId, dc);
+      pc.createOffer()
+        .then(offer => pc.setLocalDescription(offer))
+        .then(() => publish(toTopic(peerId), { from: myId, type: 'offer', payload: pc.localDescription }))
+        .catch(err => dbg(`❌ createOffer failed for ${peerId.slice(0,6)}: ${err.message}`));
+    } else {
+      pc.ondatachannel = e => wireDataChannel(peerId, e.channel);
     }
+  }
 
-    function randomRoomCode() {
-      return Math.random().toString(36).slice(2, 8);
-    }
+  function wireDataChannel(peerId, dc) {
+    const entry = peers[peerId];
+    entry.dc = dc;
+    dc.onopen = () => {
+      entry.dataConfirmed = true;
+      updatePeerList();
+      dbg(`✅ Data channel OPEN with ${peerId.slice(0,6)}`);
+      dc.send(JSON.stringify({ type: 'name', name: myUsername }));
+      addMessage(`🔵 ${entry.name || peerId.slice(0,5)} a rejoint`, 'sys');
+      statusEl.textContent = `✅ Connecté — salle "${myRoomCode}"`;
+    };
+    dc.onmessage = ev => {
+      let data;
+      try { data = JSON.parse(ev.data); } catch (e) { return; }
+      if (data.type === 'name') {
+        entry.name = data.name;
+        updatePeerList();
+      } else if (data.type === 'msg') {
+        addMessage(`${entry.name || peerId.slice(0,5)}: ${data.text}`, 'peer');
+      }
+    };
+    dc.onclose = () => {
+      dbg(`Data channel closed with ${peerId.slice(0,6)}`);
+      entry.dataConfirmed = false;
+      updatePeerList();
+    };
+  }
 
-    function updatePeerList() {
-      peerCountEl.textContent = Object.keys(peerNames).length;
-      peerListEl.innerHTML = '';
-      for (const [id, name] of Object.entries(peerNames)) {
-        const li = document.createElement('li');
-        const dataOk = peerDataConfirmed[id] ? '🟢' : '🟡';
-        li.textContent = `${dataOk} ${name || id.slice(0, 5)}`;
-        peerListEl.appendChild(li);
+  function handleSignal(msg) {
+    const { from, type, payload } = msg;
+    if (type === 'offer') {
+      dbg(`📨 Offer received from ${from.slice(0,6)}`);
+      if (!peers[from] || !peers[from].pc) {
+        createPeer(from, peers[from]?.name, false);
+      }
+      const pc = peers[from].pc;
+      pc.setRemoteDescription(payload)
+        .then(() => pc.createAnswer())
+        .then(answer => pc.setLocalDescription(answer))
+        .then(() => publish(toTopic(from), { from: myId, type: 'answer', payload: pc.localDescription }))
+        .catch(err => dbg(`❌ Failed to answer offer from ${from.slice(0,6)}: ${err.message}`));
+    } else if (type === 'answer') {
+      dbg(`📨 Answer received from ${from.slice(0,6)}`);
+      const entry = peers[from];
+      if (entry && entry.pc && entry.pc.signalingState !== 'stable') {
+        entry.pc.setRemoteDescription(payload)
+          .catch(err => dbg(`❌ Failed to apply answer from ${from.slice(0,6)}: ${err.message}`));
+      } else {
+        dbg(`⚠️ Ignoring answer from ${from.slice(0,6)} — already stable (duplicate, harmless)`);
+      }
+    } else if (type === 'candidate') {
+      const entry = peers[from];
+      if (entry && entry.pc) {
+        entry.pc.addIceCandidate(payload).catch(err => dbg(`⚠️ addIceCandidate failed: ${err.message}`));
       }
     }
+  }
 
-    joinBtn.onclick = () => {
-      myUsername = usernameInput.value.trim() || `invite-${Math.random().toString(36).slice(2,6)}`;
-      myRoomCode = roomInput.value.trim() || randomRoomCode();
+  function removePeer(peerId) {
+    const entry = peers[peerId];
+    if (!entry) return;
+    try { entry.dc && entry.dc.close(); } catch (e) {}
+    try { entry.pc && entry.pc.close(); } catch (e) {}
+    addMessage(`⚪ ${entry.name || peerId.slice(0,5)} est parti`, 'sys');
+    delete peers[peerId];
+    updatePeerList();
+  }
 
-      localStorage.setItem('p2p_username', myUsername);
+  joinBtn.onclick = () => {
+    myUsername = usernameInput.value.trim() || `invite-${Math.random().toString(36).slice(2,6)}`;
+    myRoomCode = roomInput.value.trim() || randomRoomCode();
+    localStorage.setItem('p2p_username', myUsername);
 
-      landingEl.style.display = 'none';
-      layoutEl.style.display = 'flex';
-      statusEl.textContent = `🔄 Connexion à la salle "${myRoomCode}"...`;
+    landingEl.style.display = 'none';
+    layoutEl.style.display = 'flex';
+    statusEl.textContent = `🔄 Connexion à la salle "${myRoomCode}"...`;
+    dbg(`Joining room "${myRoomCode}" as "${myUsername}" (id ${myId}) via hand-rolled MQTT signaling...`);
 
-      dbg(`Joining room "${myRoomCode}" as "${myUsername}" via MQTT signaling...`);
+    connectMqtt();
 
-      room = joinRoom({
-        appId: APP_ID,
-        // --- CHANGED: Trystero's default MQTT broker list includes
-        // wss://public.mqtthq.com:8084/mqtt, which can be down/flaky.
-        // Pin it instead to brokers already confirmed reachable with
-        // the connectivity tester.
-        relayUrls: [
-          'wss://broker.emqx.io:8084/mqtt',
-          'wss://broker.hivemq.com:8884/mqtt',
-          'wss://test.mosquitto.org:8081',
-        ],
-        rtcConfig: {
-          // --- TEMP SWAP for testing: trying a different free TURN provider
-          // (freestun.net, no signup) to check whether the Metered.ca shared
-          // credentials are specifically the bottleneck under real two-peer
-          // relay load, vs. just single-client reachability (which they pass).
-          // If this connects and the old config didn't, that confirms it.
-          iceServers: [
-    { urls: "stun:freestun.net:3478" },
-    { urls: "turn:freestun.net:3478", username: "free", credential: "free" },
-  ],
-          // --- CHANGED BACK to "relay": on cross-LAN tests, letting direct/
-          // STUN candidates be attempted first (iceTransportPolicy: "all")
-          // appears to trigger a failed-attempt -> ICE-restart -> renegotiation
-          // cycle, which collides with the original offer/answer exchange and
-          // surfaces as "setRemoteDescription... wrong state: stable" plus
-          // repeated "Connection failed". Forcing relay-only skips straight to
-          // the TURN path (already confirmed reachable) and avoids that retry
-          // loop entirely.
-          iceTransportPolicy: "relay"
-        }
-      }, myRoomCode);
+    const link = `${location.origin}${location.pathname}?room=${encodeURIComponent(myRoomCode)}`;
+    roomLinkEl.innerHTML = `Lien de la salle :<br><a href="${link}">${link}</a>`;
+    roomLinkEl.style.display = 'block';
+  };
 
-      dbg('joinRoom() returned, signaling layer active. Waiting for peers...');
-
-      const [sendMsg, getMsg] = room.makeAction('msg');
-      const [sendName, getName] = room.makeAction('name');
-
-      // --- SIGNALING confirmed (peer discovered via MQTT) ---
-      room.onPeerJoin(peerId => {
-        peerJoinTimestamps[peerId] = Date.now();
-        dbg(`✅ Signaling OK — peer discovered: ${peerId.slice(0,8)}`);
-        statusEl.textContent = `✅ Connecté — salle "${myRoomCode}"`;
-
-        // Try sending username immediately — if this fails/never arrives on the
-        // other side, that tells us the WebRTC data channel itself never opened,
-        // even though signaling succeeded.
-        try {
-          sendName(myUsername, peerId);
-          dbg(`→ Sent username to ${peerId.slice(0,8)} (waiting for data channel confirmation)`);
-        } catch (err) {
-          dbg(`❌ Failed to send to ${peerId.slice(0,8)}:`, err.message);
-        }
-
-        // Timeout check: if we never get ANY data from this peer within 10s,
-        // signaling worked but the actual P2P data channel likely failed
-        // (NAT/TURN issue), not a signaling issue.
-        setTimeout(() => {
-          if (!peerDataConfirmed[peerId]) {
-            dbg(`⚠️ No data received from ${peerId.slice(0,8)} after 10s — ` +
-                `signaling succeeded but WebRTC data channel likely failed ` +
-                `(check chrome://webrtc-internals for iceConnectionState)`);
-          }
-        }, 10000);
-      });
-
-      // --- DATA CHANNEL confirmed (actual WebRTC P2P working) ---
-      getName((name, peerId) => {
-        peerDataConfirmed[peerId] = true;
-        peerNames[peerId] = name;
-        updatePeerList();
-        const elapsed = Date.now() - (peerJoinTimestamps[peerId] || Date.now());
-        dbg(`✅ Data channel OK — received username "${name}" from ${peerId.slice(0,8)} (${elapsed}ms after signaling)`);
-        addMessage(`🔵 ${name} a rejoint`, 'sys');
-      });
-
-      room.onPeerLeave(peerId => {
-        const name = peerNames[peerId] || peerId.slice(0, 5);
-        dbg(`Peer left: ${name} (${peerId.slice(0,8)})`);
-        delete peerNames[peerId];
-        delete peerDataConfirmed[peerId];
-        delete peerJoinTimestamps[peerId];
-        updatePeerList();
-        addMessage(`⚪ ${name} est parti`, 'sys');
-      });
-
-      getMsg((text, peerId) => {
-        peerDataConfirmed[peerId] = true;
-        updatePeerList();
-        const name = peerNames[peerId] || peerId.slice(0, 5);
-        dbg(`Message received from ${peerId.slice(0,8)}: "${text}"`);
-        addMessage(`${name}: ${text}`, 'peer');
-      });
-
-      // Show shareable link
-      const link = `${location.origin}${location.pathname}?room=${encodeURIComponent(myRoomCode)}`;
-      roomLinkEl.innerHTML = `Lien de la salle :<br><a href="${link}">${link}</a>`;
-      roomLinkEl.style.display = 'block';
-    };
-
-    function send() {
-      const text = msgInput.value.trim();
-      if (!text || !room) return;
-      const [sendMsg] = room.makeAction('msg');
-      sendMsg(text);
-      dbg(`Sent message: "${text}"`);
-      addMessage(`moi: ${text}`, 'me');
-      msgInput.value = '';
+  function send() {
+    const text = msgInput.value.trim();
+    if (!text) return;
+    for (const id in peers) {
+      const entry = peers[id];
+      if (entry.dc && entry.dc.readyState === 'open') {
+        entry.dc.send(JSON.stringify({ type: 'msg', text }));
+      }
     }
+    dbg(`Sent message: "${text}"`);
+    addMessage(`moi: ${text}`, 'me');
+    msgInput.value = '';
+  }
+  sendBtn.onclick = send;
+  msgInput.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
 
-    sendBtn.onclick = send;
-    msgInput.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
-
-    leaveBtn.onclick = () => {
-      if (room) room.leave();
-      location.reload();
-    };
-  </script>
+  leaveBtn.onclick = () => {
+    if (mqttClient) {
+      publish(presenceTopic(), { id: myId, name: myUsername, type: 'bye' });
+      mqttClient.end(true);
+    }
+    for (const id in peers) removePeer(id);
+    location.reload();
+  };
+})();
+</script>
 </body>
 </html>
