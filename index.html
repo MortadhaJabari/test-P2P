@@ -91,7 +91,7 @@
 </head>
 <body>
 
-  <h1>🔌 P2P Chat — MQTT signaling test v2</h1>
+  <h1>🔌 P2P Chat — MQTT signaling test v3</h1>
 
   <!-- LANDING: choose username + room -->
   <div id="landing" class="card">
@@ -131,7 +131,9 @@
     // robust of the decentralized strategies by Trystero's own docs.
     // --- TEMP TEST: trying latest to see if the ~50s offerTtl
     // ICE-restart bug (trystero issue #204) has been fixed since 0.20.0.
-    import { joinRoom } from 'https://esm.sh/trystero@latest/mqtt';
+    // Newer Trystero split strategies into their own packages, so the old
+    // "trystero/mqtt" subpath 404s now — it's @trystero-p2p/mqtt instead.
+    import { joinRoom } from 'https://esm.sh/@trystero-p2p/mqtt@latest';
 
     const landingEl = document.getElementById('landing');
     const layoutEl = document.getElementById('layout');
