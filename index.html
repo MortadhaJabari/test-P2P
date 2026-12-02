@@ -91,7 +91,7 @@
 </head>
 <body>
 
-  <h1>🔌 P2P Chat — MQTT signaling test</h1>
+  <h1>🔌 P2P Chat — MQTT signaling test v1</h1>
 
   <!-- LANDING: choose username + room -->
   <div id="landing" class="card">
@@ -253,11 +253,15 @@
       credential: "mwffQLeQK7cR9PD8",
     },
   ],
-          // --- CHANGED: "all" instead of "relay" so direct/STUN candidates
-          // are still tried, with TURN only as a fallback. If TURN turns out
-          // to be the flaky piece, this stops it from being a hard requirement
-          // for every single connection.
-          iceTransportPolicy: "all"
+          // --- CHANGED BACK to "relay": on cross-LAN tests, letting direct/
+          // STUN candidates be attempted first (iceTransportPolicy: "all")
+          // appears to trigger a failed-attempt -> ICE-restart -> renegotiation
+          // cycle, which collides with the original offer/answer exchange and
+          // surfaces as "setRemoteDescription... wrong state: stable" plus
+          // repeated "Connection failed". Forcing relay-only skips straight to
+          // the TURN path (already confirmed reachable) and avoids that retry
+          // loop entirely.
+          iceTransportPolicy: "relay"
         }
       }, myRoomCode);
 
