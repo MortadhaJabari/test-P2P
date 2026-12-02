@@ -91,7 +91,7 @@
 </head>
 <body>
 
-  <h1>🔌 P2P Chat — MQTT signaling test v1</h1>
+  <h1>🔌 P2P Chat — MQTT signaling test v2</h1>
 
   <!-- LANDING: choose username + room -->
   <div id="landing" class="card">
@@ -129,7 +129,9 @@
     // (which is Nostr on newer trystero, or torrent on 0.20.x — either
     // way, not the strategy we're testing here). MQTT is ranked the most
     // robust of the decentralized strategies by Trystero's own docs.
-    import { joinRoom } from 'https://esm.sh/trystero@0.20.0/mqtt';
+    // --- TEMP TEST: trying latest to see if the ~50s offerTtl
+    // ICE-restart bug (trystero issue #204) has been fixed since 0.20.0.
+    import { joinRoom } from 'https://esm.sh/trystero@latest/mqtt';
 
     const landingEl = document.getElementById('landing');
     const layoutEl = document.getElementById('layout');
@@ -228,30 +230,14 @@
           'wss://test.mosquitto.org:8081',
         ],
         rtcConfig: {
+          // --- TEMP SWAP for testing: trying a different free TURN provider
+          // (freestun.net, no signup) to check whether the Metered.ca shared
+          // credentials are specifically the bottleneck under real two-peer
+          // relay load, vs. just single-client reachability (which they pass).
+          // If this connects and the old config didn't, that confirms it.
           iceServers: [
-    {
-      urls: "stun:stun.relay.metered.ca:80",
-    },
-    {
-      urls: "turn:global.relay.metered.ca:80",
-      username: "361f4f8fd42f823c985e314c",
-      credential: "mwffQLeQK7cR9PD8",
-    },
-    {
-      urls: "turn:global.relay.metered.ca:80?transport=tcp",
-      username: "361f4f8fd42f823c985e314c",
-      credential: "mwffQLeQK7cR9PD8",
-    },
-    {
-      urls: "turn:global.relay.metered.ca:443",
-      username: "361f4f8fd42f823c985e314c",
-      credential: "mwffQLeQK7cR9PD8",
-    },
-    {
-      urls: "turns:global.relay.metered.ca:443?transport=tcp",
-      username: "361f4f8fd42f823c985e314c",
-      credential: "mwffQLeQK7cR9PD8",
-    },
+    { urls: "stun:freestun.net:3478" },
+    { urls: "turn:freestun.net:3478", username: "free", credential: "free" },
   ],
           // --- CHANGED BACK to "relay": on cross-LAN tests, letting direct/
           // STUN candidates be attempted first (iceTransportPolicy: "all")
