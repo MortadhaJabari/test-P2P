@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>P2P Chat — Débranchez le serveur v4</title>
+<title>P2P Chat — MQTT signaling test</title>
 <style>
   :root {
     color-scheme: light dark;
@@ -91,7 +91,7 @@
 </head>
 <body>
 
-  <h1>🔌 P2P Chat — Débranchez le serveur v7</h1>
+  <h1>🔌 P2P Chat — MQTT signaling test v8</h1>
 
   <!-- LANDING: choose username + room -->
   <div id="landing" class="card">
@@ -125,7 +125,11 @@
   <div id="debugPanel"></div>
 
   <script type="module">
-   import { joinRoom } from 'https://esm.sh/trystero@0.20.0';
+    // --- CHANGED: explicit /mqtt strategy instead of the default
+    // (which is Nostr on newer trystero, or torrent on 0.20.x — either
+    // way, not the strategy we're testing here). MQTT is ranked the most
+    // robust of the decentralized strategies by Trystero's own docs.
+    import { joinRoom } from 'https://esm.sh/trystero@0.20.0/mqtt';
 
     const landingEl = document.getElementById('landing');
     const layoutEl = document.getElementById('layout');
@@ -210,7 +214,7 @@
       layoutEl.style.display = 'flex';
       statusEl.textContent = `🔄 Connexion à la salle "${myRoomCode}"...`;
 
-      dbg(`Joining room "${myRoomCode}" as "${myUsername}"...`);
+      dbg(`Joining room "${myRoomCode}" as "${myUsername}" via MQTT signaling...`);
 
       room = joinRoom({
         appId: APP_ID,
@@ -240,7 +244,11 @@
       credential: "mwffQLeQK7cR9PD8",
     },
   ],
-          iceTransportPolicy: "relay"
+          // --- CHANGED: "all" instead of "relay" so direct/STUN candidates
+          // are still tried, with TURN only as a fallback. If TURN turns out
+          // to be the flaky piece, this stops it from being a hard requirement
+          // for every single connection.
+          iceTransportPolicy: "all"
         }
       }, myRoomCode);
 
