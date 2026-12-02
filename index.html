@@ -91,7 +91,7 @@
 </head>
 <body>
 
-  <h1>🔌 P2P Chat — MQTT signaling test v8</h1>
+  <h1>🔌 P2P Chat — MQTT signaling test</h1>
 
   <!-- LANDING: choose username + room -->
   <div id="landing" class="card">
@@ -218,6 +218,15 @@
 
       room = joinRoom({
         appId: APP_ID,
+        // --- CHANGED: Trystero's default MQTT broker list includes
+        // wss://public.mqtthq.com:8084/mqtt, which can be down/flaky.
+        // Pin it instead to brokers already confirmed reachable with
+        // the connectivity tester.
+        relayUrls: [
+          'wss://broker.emqx.io:8084/mqtt',
+          'wss://broker.hivemq.com:8884/mqtt',
+          'wss://test.mosquitto.org:8081',
+        ],
         rtcConfig: {
           iceServers: [
     {
