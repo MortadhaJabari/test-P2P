@@ -40,7 +40,7 @@
 </head>
 <body>
 
-  <h1>🔌 P2P Chat — signaling MQTT fait maison</h1>
+  <h1>🔌 P2P Chat — signaling MQTT fait maison v2</h1>
 
   <div id="landing" class="card">
     <label for="username">Ton pseudo</label>
@@ -96,11 +96,16 @@
     'wss://test.mosquitto.org:8081',
   ];
 
-  // Relay-only TURN — confirmed cross-LAN relay reachability earlier.
-  // Swap credentials here if you move to a different provider.
+  // Relay-only TURN. Using Metered.ca's multi-transport config (UDP, TCP,
+  // and TLS-over-443) rather than freestun's UDP-3478-only — one of your two
+  // networks may be blocking plain UDP on arbitrary ports, which would make
+  // a UDP-only TURN server silently never complete its relay allocation.
   const ICE_SERVERS = [
-    { urls: 'stun:freestun.net:3478' },
-    { urls: 'turn:freestun.net:3478', username: 'free', credential: 'free' },
+    { urls: 'stun:stun.relay.metered.ca:80' },
+    { urls: 'turn:global.relay.metered.ca:80', username: '361f4f8fd42f823c985e314c', credential: 'mwffQLeQK7cR9PD8' },
+    { urls: 'turn:global.relay.metered.ca:80?transport=tcp', username: '361f4f8fd42f823c985e314c', credential: 'mwffQLeQK7cR9PD8' },
+    { urls: 'turn:global.relay.metered.ca:443', username: '361f4f8fd42f823c985e314c', credential: 'mwffQLeQK7cR9PD8' },
+    { urls: 'turns:global.relay.metered.ca:443?transport=tcp', username: '361f4f8fd42f823c985e314c', credential: 'mwffQLeQK7cR9PD8' },
   ];
 
   const myId = Math.random().toString(36).slice(2, 10);
@@ -331,13 +336,19 @@
   function send() {
     const text = msgInput.value.trim();
     if (!text) return;
+    let sentToAnyone = false;
     for (const id in peers) {
       const entry = peers[id];
       if (entry.dc && entry.dc.readyState === 'open') {
         entry.dc.send(JSON.stringify({ type: 'msg', text }));
+        sentToAnyone = true;
       }
     }
-    dbg(`Sent message: "${text}"`);
+    if (sentToAnyone) {
+      dbg(`Sent message: "${text}"`);
+    } else {
+      dbg(`⚠️ "${text}" not sent — no peer has an open data channel yet`);
+    }
     addMessage(`moi: ${text}`, 'me');
     msgInput.value = '';
   }
